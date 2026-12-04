@@ -18,7 +18,9 @@ FIRST_GOPATH := $(firstword $(subst :, ,$(shell $(GO) env GOPATH)))
 # Enforce Go modules support just in case the directory is inside GOPATH.
 GO111MODULE := on
 # Always use the local vendor/ directory to satisfy the dependencies.
-GOOPTS := $(GOOPTS) -mod=vendor
+GOOPTS := $(GOOPTS) -mod=vendor -buildvcs=false
+# Override base image ENV GOEXPERIMENT=boringcrypto (incompatible with GOFIPS140).
+GOEXPERIMENT := noboringcrypto
 GOFIPS140 ?= v1.26.0
 
 STATICCHECK  := $(FIRST_GOPATH)/bin/staticcheck
@@ -27,7 +29,7 @@ pkgs          = ./...
 
 PREFIX                  ?= $(shell pwd)
 BIN_DIR                 ?= $(shell pwd)
-BUILD_IMAGE             ?= golang:1.27
+BUILD_IMAGE             ?= google-go.pkg.dev/golang:1.27.4@sha256:9ca562ec61672333bbf60fdccc6af039ff9aae1eeffecfc5402954674daadc5e
 # Private repo.
 DOCKER_IMAGE_BASE       ?= gcr.io/distroless/static:latest
 DOCKER_IMAGE_NAME       ?= gcr.io/stackdriver-prometheus/stackdriver-prometheus-sidecar
@@ -61,15 +63,15 @@ deps:
 
 test-short:
 	@echo ">> running short tests"
-	GOFIPS140=$(GOFIPS140) GO111MODULE=$(GO111MODULE) $(GO) test -short $(GOOPTS) $(pkgs)
+	GOEXPERIMENT=$(GOEXPERIMENT) GOFIPS140=$(GOFIPS140) GO111MODULE=$(GO111MODULE) $(GO) test -short $(GOOPTS) $(pkgs)
 
 test:
 	@echo ">> running all tests"
-	GOFIPS140=$(GOFIPS140) GO111MODULE=$(GO111MODULE) $(GO) test $(GOOPTS) $(pkgs)
+	GOEXPERIMENT=$(GOEXPERIMENT) GOFIPS140=$(GOFIPS140) GO111MODULE=$(GO111MODULE) $(GO) test $(GOOPTS) $(pkgs)
 
 cover:
 	@echo ">> running all tests with coverage"
-	GOFIPS140=$(GOFIPS140) GO111MODULE=$(GO111MODULE) $(GO) test -coverprofile=coverage.out $(GOOPTS) $(pkgs)
+	GOEXPERIMENT=$(GOEXPERIMENT) GOFIPS140=$(GOFIPS140) GO111MODULE=$(GO111MODULE) $(GO) test -coverprofile=coverage.out $(GOOPTS) $(pkgs)
 
 format:
 	@echo ">> formatting code"
@@ -90,17 +92,18 @@ goveralls: cover $(GOVERALLS)
 
 build:
 	@echo ">> building binaries"
-	CGO_ENABLED=0 GOFIPS140=$(GOFIPS140) GO111MODULE=$(GO111MODULE) $(GO) build $(GOOPTS) -tags netgo -ldflags "$(LDFLAGS)" -o "$(PREFIX)/stackdriver-prometheus-sidecar" ./cmd/stackdriver-prometheus-sidecar
+	CGO_ENABLED=0 GOEXPERIMENT=$(GOEXPERIMENT) GOFIPS140=$(GOFIPS140) GO111MODULE=$(GO111MODULE) $(GO) build $(GOOPTS) -tags netgo -ldflags "$(LDFLAGS)" -o "$(PREFIX)/stackdriver-prometheus-sidecar" ./cmd/stackdriver-prometheus-sidecar
 
 build-linux-amd64:
 	@echo ">> building linux amd64 binaries"
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOFIPS140=$(GOFIPS140) GO111MODULE=$(GO111MODULE) $(GO) build $(GOOPTS) -tags netgo -ldflags "$(LDFLAGS)" -o "$(PREFIX)/stackdriver-prometheus-sidecar" ./cmd/stackdriver-prometheus-sidecar
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOEXPERIMENT=$(GOEXPERIMENT) GOFIPS140=$(GOFIPS140) GO111MODULE=$(GO111MODULE) $(GO) build $(GOOPTS) -tags netgo -ldflags "$(LDFLAGS)" -o "$(PREFIX)/stackdriver-prometheus-sidecar" ./cmd/stackdriver-prometheus-sidecar
 
 docker:
 	@echo ">> building docker image"
 	docker build \
 		--build-arg "BUILD_IMAGE=$(BUILD_IMAGE)" \
 		--build-arg "DOCKER_IMAGE_BASE=$(DOCKER_IMAGE_BASE)" \
+		--build-arg "GOFIPS140=$(GOFIPS140)" \
 		--build-arg "REVISION=$(REVISION)" \
 		--build-arg "BRANCH=$(BRANCH)" \
 		--build-arg "BUILD_USER=$(BUILD_USER)" \
