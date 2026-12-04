@@ -148,13 +148,13 @@ var TargetV2ResourceMap = ResourceMap{
 }
 
 var ConnectionResourceMap = ResourceMap{
-       Type:       "connectors.googleapis.com/Connection",
-       MatchLabel: "__meta_kubernetes_pod_label_type_connection",
-       LabelMap: map[string]labelTranslation{
-               ProjectIDLabel:          constValue("resource_container"),
-               KubernetesLocationLabel: constValue("location"),
-               "connection":            constValue("connection"),
-       },
+	Type:       "connectors.googleapis.com/Connection",
+	MatchLabel: "__meta_kubernetes_pod_label_type_connection",
+	LabelMap: map[string]labelTranslation{
+		ProjectIDLabel:          constValue("resource_container"),
+		KubernetesLocationLabel: constValue("location"),
+		"connection":            constValue("connection"),
+	},
 }
 
 var AnthosL4LBMap = ResourceMap{

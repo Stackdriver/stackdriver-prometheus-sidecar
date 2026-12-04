@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//go:build (arm || ppc64 || ppc64le || s390x) && linux
 // +build arm ppc64 ppc64le s390x
 // +build linux
 

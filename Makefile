@@ -51,7 +51,7 @@ ifdef DEBUG
 endif
 
 # TODO(jkohen): Reenable staticcheck once it no longer crashes.
-all: build test
+all: format build test
 
 style:
 	@echo ">> checking code style"
