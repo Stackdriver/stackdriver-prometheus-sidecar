@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//go:build (386 || amd64 || arm64 || mips64 || mips64le || mips || mipsle) && linux
 // +build 386 amd64 arm64 mips64 mips64le mips mipsle
 // +build linux
 
