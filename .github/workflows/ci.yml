@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container:
+      image: golang:1.27
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests
+        run: GOFIPS140=v1.26.0 go test -mod=vendor -count=1 ./...
+      - name: Build binary
+        run: make build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: |
+          docker build \
+            --build-arg "REVISION=${GITHUB_SHA}" \
+            --build-arg "BRANCH=${GITHUB_REF_NAME}" \
+            -t stackdriver-prometheus-sidecar:ci .
+      - name: Verify binary version
+        run: docker run --rm stackdriver-prometheus-sidecar:ci --version

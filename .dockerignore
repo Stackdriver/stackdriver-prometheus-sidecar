@@ -1,0 +1,4 @@
+.git
+stackdriver-prometheus-sidecar
+stackdriver_sidecar.json
+coverage.out
