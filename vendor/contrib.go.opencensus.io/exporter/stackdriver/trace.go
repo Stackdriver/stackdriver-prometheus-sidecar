@@ -22,10 +22,10 @@ import (
 	"time"
 
 	tracingclient "cloud.google.com/go/trace/apiv2"
-	"github.com/golang/protobuf/proto"
+	"cloud.google.com/go/trace/apiv2/tracepb"
 	"go.opencensus.io/trace"
 	"google.golang.org/api/support/bundler"
-	tracepb "google.golang.org/genproto/googleapis/devtools/cloudtrace/v2"
+	"google.golang.org/protobuf/proto"
 
 	commonpb "github.com/census-instrumentation/opencensus-proto/gen-go/agent/common/v1"
 	resourcepb "github.com/census-instrumentation/opencensus-proto/gen-go/resource/v1"
@@ -33,7 +33,6 @@ import (
 
 // traceExporter is an implementation of trace.Exporter that uploads spans to
 // Stackdriver.
-//
 type traceExporter struct {
 	o         Options
 	projectID string
@@ -120,6 +119,10 @@ func (e *traceExporter) Flush() {
 	e.bundler.Flush()
 }
 
+func (e *traceExporter) close() error {
+	return e.client.Close()
+}
+
 func (e *traceExporter) pushTraceSpans(ctx context.Context, node *commonpb.Node, r *resourcepb.Resource, spans []*trace.SpanData) (int, error) {
 	ctx, span := trace.StartSpan(
 		ctx,
@@ -149,7 +152,6 @@ func (e *traceExporter) pushTraceSpans(ctx context.Context, node *commonpb.Node,
 	defer cancel()
 
 	err := e.client.BatchWriteSpans(ctx, &req)
-
 	if err != nil {
 		return len(spans), err
 	}

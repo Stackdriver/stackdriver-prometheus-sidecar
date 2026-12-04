@@ -60,9 +60,14 @@ func (b *sampleBuilder) next(ctx context.Context, samples []tsdb.RefSample) (*mo
 	if !entry.exported {
 		return nil, 0, tailSamples, nil
 	}
-	// Get a shallow copy of the proto so we can overwrite the point field
-	// and safely send it into the remote queues.
-	ts := *entry.proto
+	// Get a shallow copy of the proto fields (avoiding copying protoimpl.MessageState)
+	// so we can overwrite the point field and safely send it into the remote queues.
+	ts := monitoring_pb.TimeSeries{
+		Metric:     entry.proto.Metric,
+		Resource:   entry.proto.Resource,
+		MetricKind: entry.proto.MetricKind,
+		ValueType:  entry.proto.ValueType,
+	}
 
 	point := &monitoring_pb.Point{
 		Interval: &monitoring_pb.TimeInterval{

@@ -23,11 +23,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path"
 	"strings"
 
 	"go.opencensus.io/resource"
 
+	"cloud.google.com/go/monitoring/apiv3/v2/monitoringpb"
 	commonpb "github.com/census-instrumentation/opencensus-proto/gen-go/agent/common/v1"
 	metricspb "github.com/census-instrumentation/opencensus-proto/gen-go/metrics/v1"
 	resourcepb "github.com/census-instrumentation/opencensus-proto/gen-go/resource/v1"
@@ -36,16 +38,30 @@ import (
 	labelpb "google.golang.org/genproto/googleapis/api/label"
 	googlemetricpb "google.golang.org/genproto/googleapis/api/metric"
 	monitoredrespb "google.golang.org/genproto/googleapis/api/monitoredres"
-	monitoringpb "google.golang.org/genproto/googleapis/monitoring/v3"
 )
 
-var errNilMetricOrMetricDescriptor = errors.New("non-nil metric or metric descriptor")
-var percentileLabelKey = &metricspb.LabelKey{
-	Key:         "percentile",
-	Description: "the value at a given percentile of a distribution",
+var (
+	errNilMetricOrMetricDescriptor = errors.New("non-nil metric or metric descriptor")
+	percentileLabelKey             = &metricspb.LabelKey{
+		Key:         "percentile",
+		Description: "the value at a given percentile of a distribution",
+	}
+)
+
+var (
+	globalResource = &resource.Resource{Type: "global"}
+	domains        = []string{"googleapis.com", "kubernetes.io", "istio.io", "knative.dev"}
+)
+
+// this code copied from prometheus project to avoid direct dependency
+// read more at https://pkg.go.dev/github.com/prometheus/prometheus@v0.42.0/model/value#pkg-constants
+const promValueStaleNaN uint64 = 0x7ff0000000000002
+
+// this code copied from prometheus project to avoid direct dependency
+// read more at https://pkg.go.dev/github.com/prometheus/prometheus@v0.42.0/model/value#IsStaleNaN
+func isStaleNaN(v float64) bool {
+	return math.Float64bits(v) == promValueStaleNaN
 }
-var globalResource = &resource.Resource{Type: "global"}
-var domains = []string{"googleapis.com", "kubernetes.io", "istio.io", "knative.dev"}
 
 // PushMetricsProto exports OpenCensus Metrics Proto to Stackdriver Monitoring synchronously,
 // without de-duping or adding proto metrics to the bundler.
@@ -202,7 +218,7 @@ func (se *statsExporter) convertSummaryMetrics(summary *metricspb.Metric) []*met
 }
 
 func (se *statsExporter) getResource(rsc *resourcepb.Resource, metric *metricspb.Metric, seenRscs map[*resourcepb.Resource]*monitoredrespb.MonitoredResource) *monitoredrespb.MonitoredResource {
-	var resource = rsc
+	resource := rsc
 	if metric.Resource != nil {
 		resource = metric.Resource
 	}
@@ -443,12 +459,18 @@ func fromProtoPoint(startTime *timestamppb.Timestamp, pt *metricspb.Point) (*mon
 		return nil, err
 	}
 
+	endTime := pt.Timestamp
+	interval := &monitoringpb.TimeInterval{
+		StartTime: startTime,
+		EndTime:   endTime,
+	}
+	if startTime != nil && endTime != nil {
+		interval = toValidTimeIntervalpb(startTime.AsTime(), endTime.AsTime())
+	}
+
 	return &monitoringpb.Point{
-		Value: mptv,
-		Interval: &monitoringpb.TimeInterval{
-			StartTime: startTime,
-			EndTime:   pt.Timestamp,
-		},
+		Value:    mptv,
+		Interval: interval,
 	}, nil
 }
 
@@ -475,6 +497,10 @@ func protoToMetricPoint(value interface{}) (*monitoringpb.TypedValue, error) {
 		return nil, fmt.Errorf("protoToMetricPoint: unknown Data type: %T", value)
 
 	case *metricspb.Point_Int64Value:
+		// drop handle stale NaNs that were cast to integers
+		if isStaleInt64(v.Int64Value) {
+			return nil, nil
+		}
 		return &monitoringpb.TypedValue{
 			Value: &monitoringpb.TypedValue_Int64Value{
 				Int64Value: v.Int64Value,
@@ -482,6 +508,9 @@ func protoToMetricPoint(value interface{}) (*monitoringpb.TypedValue, error) {
 		}, nil
 
 	case *metricspb.Point_DoubleValue:
+		if isStaleNaN(v.DoubleValue) {
+			return nil, nil
+		}
 		return &monitoringpb.TypedValue{
 			Value: &monitoringpb.TypedValue_DoubleValue{
 				DoubleValue: v.DoubleValue,
@@ -492,6 +521,9 @@ func protoToMetricPoint(value interface{}) (*monitoringpb.TypedValue, error) {
 		dv := v.DistributionValue
 		var mv *monitoringpb.TypedValue_DistributionValue
 		if dv != nil {
+			if isStaleInt64(dv.Count) || isStaleNaN(dv.Sum) {
+				return nil, nil
+			}
 			var mean float64
 			if dv.Count > 0 {
 				mean = float64(dv.Sum) / float64(dv.Count)
@@ -526,6 +558,10 @@ func protoToMetricPoint(value interface{}) (*monitoringpb.TypedValue, error) {
 		}
 		return &monitoringpb.TypedValue{Value: mv}, nil
 	}
+}
+
+func isStaleInt64(v int64) bool {
+	return v == int64(math.Float64frombits(promValueStaleNaN))
 }
 
 func bucketCounts(buckets []*metricspb.DistributionValue_Bucket) []int64 {

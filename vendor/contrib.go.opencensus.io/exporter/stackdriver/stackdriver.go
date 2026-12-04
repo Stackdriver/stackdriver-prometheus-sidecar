@@ -24,7 +24,7 @@
 // Alternatively, pass the authentication options in both the MonitoringClientOptions
 // and the TraceClientOptions fields of Options.
 //
-// Stackdriver Monitoring
+// # Stackdriver Monitoring
 //
 // This exporter support exporting OpenCensus views to Stackdriver Monitoring.
 // Each registered view becomes a metric in Stackdriver Monitoring, with the
@@ -35,13 +35,13 @@
 //
 // In order to be able to push your stats to Stackdriver Monitoring, you must:
 //
-//   1. Create a Cloud project: https://support.google.com/cloud/answer/6251787?hl=en
-//   2. Enable billing: https://support.google.com/cloud/answer/6288653#new-billing
-//   3. Enable the Stackdriver Monitoring API: https://console.cloud.google.com/apis/dashboard
+//  1. Create a Cloud project: https://support.google.com/cloud/answer/6251787?hl=en
+//  2. Enable billing: https://support.google.com/cloud/answer/6288653#new-billing
+//  3. Enable the Stackdriver Monitoring API: https://console.cloud.google.com/apis/dashboard
 //
 // These steps enable the API but don't require that your app is hosted on Google Cloud Platform.
 //
-// Stackdriver Trace
+// # Stackdriver Trace
 //
 // This exporter supports exporting Trace Spans to Stackdriver Trace. It also
 // supports the Google "Cloud Trace" propagation format header.
@@ -67,7 +67,10 @@ import (
 	"go.opencensus.io/trace"
 	"golang.org/x/oauth2/google"
 	"google.golang.org/api/option"
+	metricpb "google.golang.org/genproto/googleapis/api/metric"
 	monitoredrespb "google.golang.org/genproto/googleapis/api/monitoredres"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	commonpb "github.com/census-instrumentation/opencensus-proto/gen-go/agent/common/v1"
 	metricspb "github.com/census-instrumentation/opencensus-proto/gen-go/metrics/v1"
@@ -252,7 +255,7 @@ type Options struct {
 	// or the unit is not important.
 	SkipCMD bool
 
-	// Timeout for all API calls. If not set, defaults to 5 seconds.
+	// Timeout for all API calls. If not set, defaults to 12 seconds.
 	Timeout time.Duration
 
 	// ReportingInterval sets the interval between reporting metrics.
@@ -286,7 +289,7 @@ type Options struct {
 	UserAgent string
 }
 
-const defaultTimeout = 5 * time.Second
+const defaultTimeout = 12 * time.Second
 
 var defaultDomain = path.Join("custom.googleapis.com", "opencensus")
 
@@ -401,7 +404,7 @@ func (e *Exporter) ExportMetricsProto(ctx context.Context, node *commonpb.Node, 
 	return err
 }
 
-// PushMetricsProto simliar with ExportMetricsProto but returns the number of dropped timeseries.
+// PushMetricsProto similar with ExportMetricsProto but returns the number of dropped timeseries.
 func (e *Exporter) PushMetricsProto(ctx context.Context, node *commonpb.Node, rsc *resourcepb.Resource, metrics []*metricspb.Metric) (int, error) {
 	return e.statsExporter.PushMetricsProto(ctx, node, rsc, metrics)
 }
@@ -415,14 +418,17 @@ func (e *Exporter) ExportMetrics(ctx context.Context, metrics []*metricdata.Metr
 // from all registered producers at set interval and exports them.
 // Use StopMetricsExporter to stop exporting metrics.
 // Previously, it required registering exporter to export stats collected by opencensus.
-//    exporter := stackdriver.NewExporter(stackdriver.Option{})
-//    view.RegisterExporter(exporter)
-// Now, it requires to call StartMetricsExporter() to export stats and metrics collected by opencensus.
-//    exporter := stackdriver.NewExporter(stackdriver.Option{})
-//    exporter.StartMetricsExporter()
-//    defer exporter.StopMetricsExporter()
 //
-// Both approach should not be used simultaenously. Otherwise it may result into unknown behavior.
+//	exporter := stackdriver.NewExporter(stackdriver.Option{})
+//	view.RegisterExporter(exporter)
+//
+// Now, it requires to call StartMetricsExporter() to export stats and metrics collected by opencensus.
+//
+//	exporter := stackdriver.NewExporter(stackdriver.Option{})
+//	exporter.StartMetricsExporter()
+//	defer exporter.StopMetricsExporter()
+//
+// Both approach should not be used simultaneously. Otherwise it may result into unknown behavior.
 // Previous approach continues to work as before but will not report newly define metrics such
 // as gauges.
 func (e *Exporter) StartMetricsExporter() error {
@@ -432,6 +438,22 @@ func (e *Exporter) StartMetricsExporter() error {
 // StopMetricsExporter stops exporter from exporting metrics.
 func (e *Exporter) StopMetricsExporter() {
 	e.statsExporter.stopMetricsReader()
+}
+
+// Close closes client connections.
+func (e *Exporter) Close() error {
+	tErr := e.traceExporter.close()
+	mErr := e.statsExporter.close()
+	// If the trace and stats exporter share client connections,
+	// closing the stats exporter will return an error indicating
+	// it is already closed.  Ignore this error.
+	if status.Code(mErr) == codes.Canceled {
+		mErr = nil
+	}
+	if mErr != nil || tErr != nil {
+		return fmt.Errorf("error(s) closing trace client (%v), or metrics client (%v)", tErr, mErr)
+	}
+	return nil
 }
 
 // ExportSpan exports a SpanData to Stackdriver Trace.
@@ -467,6 +489,15 @@ func (e *Exporter) sdWithDefaultTraceAttributes(sd *trace.SpanData) *trace.SpanD
 func (e *Exporter) Flush() {
 	e.statsExporter.Flush()
 	e.traceExporter.Flush()
+}
+
+// ViewToMetricDescriptor converts an OpenCensus view to a MetricDescriptor.
+//
+// This is useful for cases when you want to use your Go code as source of
+// truth of metric descriptors. You can extract or define views in a central
+// place, then call this method to generate MetricDescriptors.
+func (e *Exporter) ViewToMetricDescriptor(ctx context.Context, v *view.View) (*metricpb.MetricDescriptor, error) {
+	return e.statsExporter.viewToMetricDescriptor(ctx, v)
 }
 
 func (o Options) handleError(err error) {

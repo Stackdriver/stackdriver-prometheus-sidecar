@@ -38,6 +38,7 @@ import (
 	"github.com/Stackdriver/stackdriver-prometheus-sidecar/stackdriver"
 	"github.com/Stackdriver/stackdriver-prometheus-sidecar/tail"
 	"github.com/Stackdriver/stackdriver-prometheus-sidecar/targets"
+	"github.com/alecthomas/kingpin/v2"
 	"github.com/ghodss/yaml"
 	"github.com/go-kit/kit/log"
 	"github.com/go-kit/kit/log/level"
@@ -49,7 +50,6 @@ import (
 	"github.com/prometheus/common/promlog"
 	promlogflag "github.com/prometheus/common/promlog/flag"
 	"github.com/prometheus/common/version"
-	"github.com/prometheus/prometheus/config"
 	"github.com/prometheus/prometheus/pkg/labels"
 	"github.com/prometheus/prometheus/pkg/textparse"
 	"github.com/prometheus/prometheus/promql"
@@ -62,7 +62,6 @@ import (
 	metric_pb "google.golang.org/genproto/googleapis/api/metric"
 	"google.golang.org/grpc/resolver"
 	"google.golang.org/grpc/resolver/manual"
-	kingpin "gopkg.in/alecthomas/kingpin.v2"
 )
 
 var (
@@ -380,11 +379,9 @@ func main() {
 
 	cfg.ProjectIDResource = fmt.Sprintf("projects/%v", *projectID)
 	if cfg.UseRestrictedIPs {
-		// manual.GenerateAndRegisterManualResolver generates a Resolver and a random scheme.
-		// It also registers the resolver. rb.InitialAddrs adds the addresses we are using
-		// to resolve GCP API calls to the resolver.
-		cfg.manualResolver, _ = manual.GenerateAndRegisterManualResolver()
+		// manual.NewBuilderWithScheme creates a manual resolver passed to grpc.DialContext via grpc.WithResolvers.
 		// These IP addresses correspond to restricted.googleapis.com and are not expected to change.
+		cfg.manualResolver = manual.NewBuilderWithScheme("restricted")
 		cfg.manualResolver.InitialState(resolver.State{
 			Addresses: []resolver.Address{
 				{Addr: "199.36.153.4:443"},
@@ -411,17 +408,18 @@ func main() {
 		level.Error(logger).Log("msg", "Tailing WAL failed", "err", err)
 		os.Exit(1)
 	}
+	queueConfig := stackdriver.DefaultQueueConfig
 	// TODO(jkohen): Remove once we have proper translation of all metric
 	// types. Currently Stackdriver fails the entire request if you attempt
 	// to write to the different metric type, which we do fairly often at
 	// this point, so lots of writes fail, and most writes fail.
-	// config.DefaultQueueConfig.MaxSamplesPerSend = 1
-	config.DefaultQueueConfig.MaxSamplesPerSend = stackdriver.MaxTimeseriesesPerRequest
+	// queueConfig.MaxSamplesPerSend = 1
+	queueConfig.MaxSamplesPerSend = stackdriver.MaxTimeseriesesPerRequest
 	// We want the queues to have enough buffer to ensure consistent flow with full batches
 	// being available for every new request.
 	// Testing with different latencies and shard numbers have shown that 3x of the batch size
 	// works well.
-	config.DefaultQueueConfig.Capacity = 3 * stackdriver.MaxTimeseriesesPerRequest
+	queueConfig.Capacity = 3 * stackdriver.MaxTimeseriesesPerRequest
 
 	var scf stackdriver.StorageClientFactory
 
@@ -449,7 +447,7 @@ func main() {
 
 	queueManager, err := stackdriver.NewQueueManager(
 		log.With(logger, "component", "queue_manager"),
-		config.DefaultQueueConfig,
+		queueConfig,
 		scf,
 		tailer,
 	)

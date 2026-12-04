@@ -128,7 +128,7 @@ func (c *Client) getConnection(ctx context.Context) (*grpc.ClientConn, error) {
 	// client-side load-balancing won't spread the load across backends
 	// while that's true, but it also doesn't hurt.
 	dopts := []grpc.DialOption{
-		grpc.WithBalancerName(roundrobin.Name),
+		grpc.WithDefaultServiceConfig(fmt.Sprintf(`{"loadBalancingConfig":[{"%s":{}}]}`, roundrobin.Name)),
 		grpc.WithBlock(), // Wait for the connection to be established before using it.
 		grpc.WithUserAgent(userAgent),
 		grpc.WithStatsHandler(&ocgrpc.ClientHandler{}),
@@ -151,6 +151,7 @@ func (c *Client) getConnection(ctx context.Context) (*grpc.ClientConn, error) {
 	}
 	if c.resolver != nil {
 		address = c.resolver.Scheme() + ":///" + address
+		dopts = append(dopts, grpc.WithResolvers(c.resolver))
 	}
 	conn, err := grpc.DialContext(ctx, address, dopts...)
 	c.conn = conn

@@ -31,6 +31,7 @@ import (
 	metric_pb "google.golang.org/genproto/googleapis/api/metric"
 	monitoredres_pb "google.golang.org/genproto/googleapis/api/monitoredres"
 	monitoring_pb "google.golang.org/genproto/googleapis/monitoring/v3"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
 // seriesMap implements seriesGetter.
@@ -1222,7 +1223,7 @@ func TestSampleBuilder(t *testing.T) {
 		if err != nil && !c.fail {
 			t.Errorf("unexpected error: %s", err)
 		}
-		if diff := cmp.Diff(c.result, result); len(diff) > 0 {
+		if diff := cmp.Diff(c.result, result, protocmp.Transform()); len(diff) > 0 {
 			t.Errorf("unexpected result:\n%v", diff)
 		}
 		if len(result) != len(c.result) {

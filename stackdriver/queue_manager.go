@@ -23,7 +23,7 @@ import (
 	"github.com/go-kit/kit/log/level"
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/prometheus/config"
+	"github.com/prometheus/common/model"
 	"golang.org/x/time/rate"
 	monitoring_pb "google.golang.org/genproto/googleapis/monitoring/v3"
 )
@@ -125,12 +125,55 @@ type StorageClientFactory interface {
 	Name() string
 }
 
+// QueueConfig is the configuration for the remote write queue.
+// Inlined from github.com/prometheus/prometheus/config to avoid pulling in all
+// Prometheus service discovery integrations and their transitive dependencies.
+type QueueConfig struct {
+	// Number of samples to buffer per shard before we start dropping them.
+	Capacity int `yaml:"capacity,omitempty"`
+
+	// Max number of shards, i.e. amount of concurrency.
+	MaxShards int `yaml:"max_shards,omitempty"`
+
+	// Min number of shards, i.e. amount of concurrency.
+	MinShards int `yaml:"min_shards,omitempty"`
+
+	// Maximum number of samples per send.
+	MaxSamplesPerSend int `yaml:"max_samples_per_send,omitempty"`
+
+	// Maximum time sample will wait in buffer.
+	BatchSendDeadline model.Duration `yaml:"batch_send_deadline,omitempty"`
+
+	// On recoverable errors, backoff exponentially.
+	MinBackoff model.Duration `yaml:"min_backoff,omitempty"`
+	MaxBackoff model.Duration `yaml:"max_backoff,omitempty"`
+}
+
+// DefaultQueueConfig is the default remote queue configuration.
+var DefaultQueueConfig = QueueConfig{
+	// With a maximum of 1000 shards, assuming an average of 100ms remote write
+	// time and 100 samples per batch, we will be able to push 1M samples/s.
+	MaxShards:         1000,
+	MinShards:         1,
+	MaxSamplesPerSend: 100,
+
+	// Each shard will have a max of 10 samples pending in its channel, plus the pending
+	// samples that have been enqueued. Theoretically we should only ever have about 110 samples
+	// per shard pending. At 1000 shards that's 110k.
+	Capacity:          10,
+	BatchSendDeadline: model.Duration(5 * time.Second),
+
+	// Backoff times for retrying a batch of samples on recoverable errors.
+	MinBackoff: model.Duration(30 * time.Millisecond),
+	MaxBackoff: model.Duration(100 * time.Millisecond),
+}
+
 // QueueManager manages a queue of samples to be sent to the Storage
 // indicated by the provided StorageClient.
 type QueueManager struct {
 	logger log.Logger
 
-	cfg           config.QueueConfig
+	cfg           QueueConfig
 	clientFactory StorageClientFactory
 	queueName     string
 	logLimiter    *rate.Limiter
@@ -150,7 +193,7 @@ type QueueManager struct {
 }
 
 // NewQueueManager builds a new QueueManager.
-func NewQueueManager(logger log.Logger, cfg config.QueueConfig, clientFactory StorageClientFactory, tailer *tail.Tailer) (*QueueManager, error) {
+func NewQueueManager(logger log.Logger, cfg QueueConfig, clientFactory StorageClientFactory, tailer *tail.Tailer) (*QueueManager, error) {
 	if logger == nil {
 		logger = log.NewNopLogger()
 	}
@@ -387,7 +430,7 @@ func (s *shard) resetSeen() {
 	}
 }
 
-func newShard(cfg config.QueueConfig) shard {
+func newShard(cfg QueueConfig) shard {
 	return shard{
 		queue: make(chan queueEntry, cfg.Capacity),
 		seen:  map[uint64]struct{}{},
