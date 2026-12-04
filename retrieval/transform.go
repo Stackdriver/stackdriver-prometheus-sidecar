@@ -268,6 +268,11 @@ Loop:
 		}
 		consumed++
 	}
+	if consumed == 0 && len(samples) > 0 {
+		// Always consume at least the first sample so the caller does not busy-loop
+		// when samples[0] does not match the expected histogram base name or suffix.
+		consumed = 1
+	}
 	// Don't emit a sample if we explicitly skip it or no reset timestamp was set because the
 	// count series was missing.
 	if skip || resetTimestamp == 0 {

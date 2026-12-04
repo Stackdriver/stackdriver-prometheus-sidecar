@@ -1131,6 +1131,58 @@ func TestSampleBuilder(t *testing.T) {
 				},
 			},
 		},
+		// Histogram metadata matching a series with no valid histogram suffix must not
+		// spin indefinitely; invalid samples are dropped and subsequent samples proceed.
+		{
+			targets: targetMap{
+				"job1/instance1": &targets.Target{
+					Labels:           promlabels.FromStrings("job", "job1", "instance", "instance1"),
+					DiscoveredLabels: promlabels.FromStrings("__resource_a", "resource2_a"),
+				},
+			},
+			metadata: metadataMap{
+				"job1/instance1/metric1":         &metadata.Entry{Metric: "metric1", MetricType: textparse.MetricTypeHistogram, ValueType: metric_pb.MetricDescriptor_DOUBLE},
+				"job1/instance1/bad_hist_bucket": &metadata.Entry{Metric: "bad_hist_bucket", MetricType: textparse.MetricTypeHistogram, ValueType: metric_pb.MetricDescriptor_DOUBLE},
+				"job1/instance1/metric2":         &metadata.Entry{Metric: "metric2", MetricType: textparse.MetricTypeGauge, ValueType: metric_pb.MetricDescriptor_DOUBLE},
+			},
+			series: seriesMap{
+				1: labels.FromStrings("job", "job1", "instance", "instance1", "__name__", "metric1"),
+				2: labels.FromStrings("job", "job1", "instance", "instance1", "__name__", "metric1_total"),
+				3: labels.FromStrings("job", "job1", "instance", "instance1", "__name__", "bad_hist_bucket", "le", "+Inf"),
+				4: labels.FromStrings("job", "job1", "instance", "instance1", "__name__", "metric2"),
+			},
+			input: []tsdb.RefSample{
+				{Ref: 1, T: 1000, V: 1},
+				{Ref: 2, T: 1000, V: 2},
+				{Ref: 3, T: 1000, V: 3},
+				{Ref: 4, T: 1000, V: 42},
+			},
+			result: []*monitoring_pb.TimeSeries{
+				nil,
+				nil,
+				nil,
+				{
+					Resource: &monitoredres_pb.MonitoredResource{
+						Type:   "resource2",
+						Labels: map[string]string{"resource_a": "resource2_a"},
+					},
+					Metric: &metric_pb.Metric{
+						Type:   "external.googleapis.com/prometheus/metric2",
+						Labels: map[string]string{},
+					},
+					MetricKind: metric_pb.MetricDescriptor_GAUGE,
+					ValueType:  metric_pb.MetricDescriptor_DOUBLE,
+					Points: []*monitoring_pb.Point{{
+						Interval: &monitoring_pb.TimeInterval{
+							EndTime: &timestamp_pb.Timestamp{Seconds: 1},
+						},
+						Value: &monitoring_pb.TypedValue{
+							Value: &monitoring_pb.TypedValue_DoubleValue{DoubleValue: 42},
+						},
+					}},
+				},
+			},
+		},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1153,9 +1205,13 @@ func TestSampleBuilder(t *testing.T) {
 		b := &sampleBuilder{series: series}
 
 		for k := 0; len(c.input) > 0; k++ {
+			prevLen := len(c.input)
 			s, h, c.input, err = b.next(context.Background(), c.input)
 			if err != nil {
 				break
+			}
+			if len(c.input) >= prevLen {
+				t.Fatalf("case %d: sampleBuilder.next made no progress: len(input) remained %d", i, len(c.input))
 			}
 			result = append(result, s)
 			hashes = append(hashes, h)
