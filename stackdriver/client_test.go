@@ -49,7 +49,7 @@ func newLocalListener() net.Listener {
 func TestStoreErrorHandlingOnTimeout(t *testing.T) {
 	listener := newLocalListener()
 	grpcServer := grpc.NewServer()
-	monitoring.RegisterMetricServiceServer(grpcServer, &metricServiceServer{nil})
+	monitoring.RegisterMetricServiceServer(grpcServer, &metricServiceServer{})
 	go grpcServer.Serve(listener)
 	defer grpcServer.Stop()
 
@@ -124,7 +124,7 @@ func TestStoreErrorHandling(t *testing.T) {
 
 			listener := newLocalListener()
 			grpcServer := grpc.NewServer()
-			monitoring.RegisterMetricServiceServer(grpcServer, &metricServiceServer{test.status})
+			monitoring.RegisterMetricServiceServer(grpcServer, &metricServiceServer{status: test.status})
 			go grpcServer.Serve(listener)
 			defer grpcServer.Stop()
 
@@ -208,7 +208,7 @@ func TestResolver(t *testing.T) {
 	for _, test := range tests {
 		grpcServer := grpc.NewServer()
 		listener := newLocalListener()
-		monitoring.RegisterMetricServiceServer(grpcServer, &metricServiceServer{nil})
+		monitoring.RegisterMetricServiceServer(grpcServer, &metricServiceServer{})
 		go grpcServer.Serve(listener)
 		defer grpcServer.Stop()
 
@@ -226,7 +226,7 @@ func TestResolver(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		res, _ := manual.GenerateAndRegisterManualResolver()
+		res := manual.NewBuilderWithScheme("manual")
 		res.InitialState(resolver.State{
 			Addresses: []resolver.Address{
 				{Addr: listener.Addr().String()},

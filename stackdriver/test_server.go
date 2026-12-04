@@ -26,6 +26,7 @@ import (
 )
 
 type metricServiceServer struct {
+	monitoring_pb.UnimplementedMetricServiceServer
 	status *status.Status
 }
 

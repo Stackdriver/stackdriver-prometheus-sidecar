@@ -21,12 +21,12 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"cloud.google.com/go/trace/apiv2/tracepb"
 	timestamppb "github.com/golang/protobuf/ptypes/timestamp"
 	wrapperspb "github.com/golang/protobuf/ptypes/wrappers"
 	"go.opencensus.io/plugin/ochttp"
 	"go.opencensus.io/trace"
 	monitoredrespb "google.golang.org/genproto/googleapis/api/monitoredres"
-	tracepb "google.golang.org/genproto/googleapis/devtools/cloudtrace/v2"
 	statuspb "google.golang.org/genproto/googleapis/rpc/status"
 )
 
@@ -250,7 +250,8 @@ func attributeValue(v interface{}) *tracepb.AttributeValue {
 		return &tracepb.AttributeValue{
 			Value: &tracepb.AttributeValue_StringValue{
 				StringValue: trunc(strconv.FormatFloat(value, 'f', -1, 64),
-					maxAttributeStringValue)},
+					maxAttributeStringValue),
+			},
 		}
 	case string:
 		return &tracepb.AttributeValue{

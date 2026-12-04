@@ -24,16 +24,16 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/golang/protobuf/proto"
 	"github.com/golang/protobuf/ptypes/any"
 	"github.com/golang/protobuf/ptypes/timestamp"
 	"go.opencensus.io/trace"
+	"google.golang.org/protobuf/proto"
 
+	"cloud.google.com/go/monitoring/apiv3/v2/monitoringpb"
 	distributionpb "google.golang.org/genproto/googleapis/api/distribution"
 	labelpb "google.golang.org/genproto/googleapis/api/label"
 	googlemetricpb "google.golang.org/genproto/googleapis/api/metric"
 	monitoredrespb "google.golang.org/genproto/googleapis/api/monitoredres"
-	monitoringpb "google.golang.org/genproto/googleapis/monitoring/v3"
 
 	"contrib.go.opencensus.io/exporter/stackdriver/monitoredresource"
 	"go.opencensus.io/metric/metricdata"
@@ -111,11 +111,24 @@ func (se *statsExporter) uploadMetrics(metrics []*metricdata.Metric) error {
 			end = len(allTimeSeries)
 		}
 		batch := allTimeSeries[start:end]
-		ctsreql := se.combineTimeSeriesToCreateTimeSeriesRequest(batch)
-		for _, ctsreq := range ctsreql {
-			if err := createTimeSeries(ctx, se.c, ctsreq); err != nil {
-				span.SetStatus(trace.Status{Code: trace.StatusCodeUnknown, Message: err.Error()})
-				errors = append(errors, err)
+		serviceTsBatch, nonServiceTsBatch := splitTimeSeries(batch)
+
+		if len(nonServiceTsBatch) > 0 {
+			nonServiceReql := se.combineTimeSeriesToCreateTimeSeriesRequest(nonServiceTsBatch)
+			for _, ctsreq := range nonServiceReql {
+				if err := createTimeSeries(ctx, se.c, ctsreq); err != nil {
+					span.SetStatus(trace.Status{Code: trace.StatusCodeUnknown, Message: err.Error()})
+					errors = append(errors, err)
+				}
+			}
+		}
+		if len(serviceTsBatch) > 0 {
+			serviceReql := se.combineTimeSeriesToCreateTimeSeriesRequest(serviceTsBatch)
+			for _, ctsreq := range serviceReql {
+				if err := createServiceTimeSeries(ctx, se.c, ctsreq); err != nil {
+					span.SetStatus(trace.Status{Code: trace.StatusCodeUnknown, Message: err.Error()})
+					errors = append(errors, err)
+				}
 			}
 		}
 	}
@@ -246,6 +259,11 @@ func (se *statsExporter) createMetricDescriptorFromMetric(ctx context.Context, m
 	inMD, err := se.metricToMpbMetricDescriptor(metric)
 	if err != nil {
 		return err
+	}
+
+	// ignore
+	if inMD.MetricKind == googlemetricpb.MetricDescriptor_METRIC_KIND_UNSPECIFIED {
+		return nil
 	}
 
 	if err = se.createMetricDescriptor(ctx, inMD); err != nil {
@@ -393,12 +411,16 @@ func metricPointToMpbPoint(startTime *timestamp.Timestamp, pt *metricdata.Point,
 		return nil, err
 	}
 
+	interval := &monitoringpb.TimeInterval{
+		StartTime: startTime,
+		EndTime:   timestampProto(pt.Time),
+	}
+	if startTime != nil {
+		interval = toValidTimeIntervalpb(startTime.AsTime(), pt.Time)
+	}
 	mpt := &monitoringpb.Point{
-		Value: mptv,
-		Interval: &monitoringpb.TimeInterval{
-			StartTime: startTime,
-			EndTime:   timestampProto(pt.Time),
-		},
+		Value:    mptv,
+		Interval: interval,
 	}
 	return mpt, nil
 }
